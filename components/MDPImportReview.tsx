@@ -8,7 +8,7 @@ import MDPUnmatchedReview from './MDPUnmatchedReview';
 
 type ReviewRow={serial:number;source_address:string;source_name:string;source_location:string;matched_resident_id:number|null;match_status:'existing_mdp'|'other_party'|'no_match'|'ambiguous';match_method?:string|null;match_note?:string|null};
 type ExistingId={id:number;national_id:string|null};
-const options=[{value:'all',label:'All 540 records'},{value:'no_match',label:'No exact match'},{value:'other_party',label:'Party classification to review'},{value:'existing_mdp',label:'Matched existing MDP'},{value:'ambiguous',label:'Ambiguous matches'}] as const;
+const options=[{value:'all',label:'All 540 records'},{value:'no_match',label:'No exact match'},{value:'new_entries',label:'New entries · ID / phone pending'},{value:'other_party',label:'Party classification to review'},{value:'existing_mdp',label:'Matched existing MDP'},{value:'ambiguous',label:'Ambiguous matches'}] as const;
 const labels:Record<ReviewRow['match_status'],string>={existing_mdp:'Existing MDP match',other_party:'Review classification',no_match:'Needs identity check',ambiguous:'Ambiguous match'};
 const styles:Record<ReviewRow['match_status'],string>={existing_mdp:'border-emerald-200 bg-emerald-50 text-emerald-800',other_party:'border-amber-200 bg-amber-50 text-amber-900',no_match:'border-slate-200 bg-slate-100 text-slate-700',ambiguous:'border-rose-200 bg-rose-50 text-rose-800'};
 export default function MDPImportReview(){
@@ -22,7 +22,8 @@ export default function MDPImportReview(){
   let active=true;setLoading(true);setError('');
   void(async()=>{try{
    let query=supabase.from('mdp_2026_import_review').select('serial,source_address,source_name,source_location,matched_resident_id,match_status,match_method,match_note',{count:'exact'}).order('serial',{ascending:true});
-   if(status!=='all')query=query.eq('match_status',status);
+   if(status==='new_entries')query=query.ilike('match_note','NEW ENTRY%');
+   else if(status!=='all')query=query.eq('match_status',status);
    const term=search.trim().replace(/[,()%]/g,' ');
    if(term)query=query.or('source_name.ilike.%'+term+'%,source_address.ilike.%'+term+'%');
    const {data,error:queryError,count:total}=await query.range((page-1)*size,page*size-1);
@@ -46,7 +47,7 @@ export default function MDPImportReview(){
    const all:ReviewRow[]=[];
    for(let offset=0;offset<600;offset+=200){
     let query=supabase.from('mdp_2026_import_review').select('serial,source_address,source_name,source_location,matched_resident_id,match_status,match_method,match_note').order('serial',{ascending:true}).range(offset,offset+199);
-    if(mode==='unmatched')query=query.eq('match_status','no_match');
+    if(mode==='unmatched')query=query.or('match_status.eq.no_match,match_note.ilike.NEW ENTRY%');
     const {data,error:queryError}=await query;
     if(queryError)throw queryError;
     const chunk=(data||[]) as ReviewRow[];
@@ -84,7 +85,7 @@ export default function MDPImportReview(){
   <section className="panel p-4 sm:p-6">
    <div className="mb-4 flex flex-wrap items-end gap-3"><label className="min-w-[210px] flex-1"><span className="field-label">Matching status</span><select className="field mt-1 w-full" value={status} onChange={e=>setStatus(e.target.value)}>{options.map(opt=><option key={opt.value} value={opt.value}>{opt.label}</option>)}</select></label><label className="min-w-[210px] flex-1"><span className="field-label">Find name or address</span><input className="field mt-1 w-full" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search imported roster"/></label></div>
    <div className="mb-4 flex flex-wrap gap-2">
-    <button type="button" className="btn-primary" disabled={Boolean(exporting)||loading} onClick={()=>void downloadReview('unmatched')}>{exporting==='unmatched'?'Preparing Excel…':'Export unmatched · Excel'}</button>
+    <button type="button" className="btn-primary" disabled={Boolean(exporting)||loading} onClick={()=>void downloadReview('unmatched')}>{exporting==='unmatched'?'Preparing Excel…':'Export unmatched + new · Excel'}</button>
     <button type="button" className="btn-secondary" disabled={Boolean(exporting)||loading} onClick={()=>void downloadReview('all')}>{exporting==='all'?'Preparing Excel…':'Export all 540 · Excel'}</button>
    </div>
    {exportError&&<p role="alert" className="error-banner mb-3">{exportError}</p>}
