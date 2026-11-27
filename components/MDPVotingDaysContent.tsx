@@ -20,6 +20,7 @@ export default function MDPVotingDaysContent(){
  const [viewMode,setViewMode]=useState<'grid'|'house'>('grid');
  const [searchDraft,setSearchDraft]=useState('');
  const [exporting,setExporting]=useState(false);
+ const [printing,setPrinting]=useState(false);
  const [role,setRole]=useState(''),[name,setName]=useState(''),[date,setDate]=useState(''),[loading,setLoading]=useState(true),[savingId,setSavingId]=useState<number|null>(null),[error,setError]=useState(''),[message,setMessage]=useState('');
  useEffect(()=>{if(new URLSearchParams(window.location.search).get('status')==='pending')setStatusFilter('remaining')},[]);
  const canManage=['admin','supervisor'].includes(role),canRecord=['admin','supervisor','election_operator'].includes(role);
@@ -89,6 +90,37 @@ export default function MDPVotingDaysContent(){
    const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='mdp-voting-'+statusFilter+'-'+new Date().toISOString().slice(0,10)+'.csv';link.click();URL.revokeObjectURL(url);
   }catch(e){setError(e instanceof Error?e.message:'Export failed')}finally{setExporting(false)}
  }
+ async function printAggregate(){
+  if(printing||loading||!dayId||query.trim()||serial.trim())return;
+  setPrinting(true);setError('');
+  let frame:HTMLIFrameElement|undefined;
+  try{
+   const filters={party:'MDP',search:'',house:'all',gender:'all',age:'all',box:'all'};
+   const first=await getMdpRosterPage(filters,1,500);
+   const second=first.count>500?await getMdpRosterPage(filters,2,500):{rows:[],count:0};
+   const records=[...first.rows,...second.rows];
+   if(records.length!==first.count)throw new Error('Incomplete report results');
+   const ids=records.map(r=>Number(r.id));
+   const votes=ids.length?await supabase.from('resident_voting_status').select('resident_id').eq('voting_day_id',dayId).in('resident_id',ids):{data:[],error:null};
+   if(votes.error)throw votes.error;
+   const voted=new Set((votes.data||[]).map(r=>Number(r.resident_id))).size;
+   const total=records.length;
+   frame=document.createElement('iframe');
+   frame.title='Aggregate turnout report';
+   frame.style.cssText='position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+   document.body.appendChild(frame);
+   const win=frame.contentWindow;
+   if(!win)throw new Error('Unable to open print frame');
+   const doc=win.document;
+   doc.open();
+   doc.write('<!doctype html><html><head><title>Aggregate turnout report</title><style>@page{margin:15mm}body{font:14px system-ui,sans-serif;color:#111}h1{font-size:22px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:12px;text-align:left}</style></head><body><h1>Aggregate turnout report</h1><p id="report-date"></p><table><thead><tr><th>Metric</th><th>Count</th></tr></thead><tbody><tr><td>Total</td><td>'+total+'</td></tr><tr><td>Voted</td><td>'+voted+'</td></tr><tr><td>Not yet voted</td><td>'+(total-voted)+'</td></tr></tbody></table></body></html>');
+   doc.close();
+   const dateNode=doc.getElementById('report-date');
+   if(dateNode)dateNode.textContent=days.find(day=>day.id===dayId)?.voting_date||'';
+   win.addEventListener('afterprint',()=>{frame?.remove();setPrinting(false)},{once:true});
+   win.focus();win.print();
+  }catch(e){frame?.remove();setPrinting(false);setError(e instanceof Error?e.message:'Print report failed')}
+ }
  const pages=pageCount(count,pageSize);
  return <div className="space-y-4">
   <section className="panel mdp-vote-hero"><div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]"><div className="mdp-vote-hero-left"><p className="eyebrow">Election day</p><h1 className="mt-1 text-2xl">Voting day</h1>
@@ -98,7 +130,7 @@ export default function MDPVotingDaysContent(){
   </div><MDPTurnoutOverview dayId={dayId} refresh={summaryRefresh} selected={statusFilter} onSelect={filter=>{setStatusFilter(filter);setSerial('');setQuery('');setPage(1)}}/></div>
   </section>
   {error&&<div role="alert" className="error-banner">{error}</div>}{message&&<div role="status" className="info-banner">{message}</div>}
-  <section className="panel space-y-3"><div className="flex flex-wrap gap-2" role="group" aria-label="Voting status filter">{([["all","All"],["will-vote","Target"],["voted","Voted"],["remaining","Not yet voted"]] as const).map(([key,label])=><button key={key} type="button" onClick={()=>{setStatusFilter(key);setPage(1)}} className={statusFilter===key?"btn-primary":"btn-secondary"}>{label}</button>)}</div><div className="grid gap-3 sm:grid-cols-[minmax(160px,240px)_1fr]"><label className="block"><span className="field-label">MDP serial number (1–540)</span><input className="field" inputMode="numeric" type="text" aria-label="MDP serial number" value={serial} onChange={e=>{setSerial(e.target.value.replace(/[^0-9]/g,''));setPage(1)}} placeholder="e.g. 283"/></label><label className="block"><span className="field-label">Search resident</span><input className="field" type="search" value={searchDraft} onChange={e=>setSearchDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){setQuery(searchDraft);setPage(1)}}} placeholder="Name, national ID, record ID, house, phone"/></label><button type="button" className="btn-primary self-end" onClick={()=>{setQuery(searchDraft);setPage(1)}}>Search →</button></div><div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-2"><button type="button" className={viewMode==='grid'?'btn-primary':'btn-secondary'} onClick={()=>setViewMode('grid')}>Grid</button><button type="button" className={viewMode==='house'?'btn-primary':'btn-secondary'} onClick={()=>setViewMode('house')}>House Group</button><button type="button" className="btn-secondary" disabled={exporting||loading} onClick={()=>void exportFiltered()}>{exporting?'Exporting…':'Export filtered CSV ↓'}</button></div><div className="flex items-center gap-3 text-sm text-body"><span>{loading?'Loading residents…':`${count.toLocaleString()} matching residents`}</span><span>{page} / {pages}</span></div></div>
+  <section className="panel space-y-3"><div className="flex flex-wrap gap-2" role="group" aria-label="Voting status filter">{([["all","All"],["will-vote","Target"],["voted","Voted"],["remaining","Not yet voted"]] as const).map(([key,label])=><button key={key} type="button" onClick={()=>{setStatusFilter(key);setPage(1)}} className={statusFilter===key?"btn-primary":"btn-secondary"}>{label}</button>)}</div><div className="grid gap-3 sm:grid-cols-[minmax(160px,240px)_1fr]"><label className="block"><span className="field-label">MDP serial number (1–540)</span><input className="field" inputMode="numeric" type="text" aria-label="MDP serial number" value={serial} onChange={e=>{setSerial(e.target.value.replace(/[^0-9]/g,''));setPage(1)}} placeholder="e.g. 283"/></label><label className="block"><span className="field-label">Search resident</span><input className="field" type="search" value={searchDraft} onChange={e=>setSearchDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){setQuery(searchDraft);setPage(1)}}} placeholder="Name, national ID, record ID, house, phone"/></label><button type="button" className="btn-primary self-end" onClick={()=>{setQuery(searchDraft);setPage(1)}}>Search →</button></div><div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-2"><button type="button" className={viewMode==='grid'?'btn-primary':'btn-secondary'} onClick={()=>setViewMode('grid')}>Grid</button><button type="button" className={viewMode==='house'?'btn-primary':'btn-secondary'} onClick={()=>setViewMode('house')}>House Group</button><button type="button" className="btn-secondary" disabled={exporting||loading} onClick={()=>void exportFiltered()}>{exporting?'Exporting…':'Export filtered CSV ↓'}</button><button type="button" className="btn-secondary" disabled={printing||loading||!dayId||!!query.trim()||!!serial.trim()} title="Overall turnout totals only; clear individual search filters before printing" onClick={()=>void printAggregate()}>{printing?'Preparing PDF…':'Print / Save as PDF'}</button></div><div className="flex items-center gap-3 text-sm text-body"><span>{loading?'Loading residents…':`${count.toLocaleString()} matching residents`}</span><span>{page} / {pages}</span></div></div>
    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{(viewMode==='house'?[...rows].sort((a,b)=>String(a.house||'').localeCompare(String(b.house||''))):rows).map((resident,index,all)=><Fragment key={resident.id}>{viewMode==='house'&&(index===0||String(all[index-1].house||'')!==String(resident.house||''))&&<div className="col-span-full rounded-lg bg-slate-100 px-3 py-2 font-bold text-navy">{resident.house||'Unknown house'} · {all.filter(r=>r.house===resident.house).length}</div>}<ResidentCard resident={resident as Resident} showParty={false}>
     <div className="mb-2 text-sm font-semibold text-primary">{resident.pdf_serial?'MDP #'+resident.pdf_serial:'Serial not linked'}</div><TaskState label="Voting day" status={votingStatusLabel(resident.has_voted)} icon="vote" complete={resident.has_voted}/>
     <div className="mt-3"><ResidentFields resident={resident as Resident} includeBox={false}/></div>
